@@ -156,6 +156,12 @@ export const DEFAULT_PARAMS: Params = {
 
 const LAMPORTS = 1e9;
 const CURVE_FEE = 0.0125;
+/** Basis-points denominator: 10000 bps = 100%. */
+const BPS_DENOMINATOR = 10_000;
+/** Sells always go out at full slippage tolerance. */
+const SELL_SLIPPAGE_BPS = 10_000;
+/** Probe coins need real reserves this far above the minimum buyable size. */
+const PROBE_RESERVE_HEADROOM = 1.5;
 
 interface Trade {
   slot: number;
@@ -365,7 +371,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
           if (sellPending) continue;
         }
         if (orders.length >= cap) break;
-        orders.push({ side: 'sell', mint, token_amount: pos.token_amount, max_slippage_bps: 10_000 });
+        orders.push({ side: 'sell', mint, token_amount: pos.token_amount, max_slippage_bps: SELL_SLIPPAGE_BPS });
       }
 
       // Probe round trips: sell the whole probe as soon as its buy has landed.
@@ -378,7 +384,7 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
         }
         if (curve === undefined || curve.complete || pendingByMint.has(mint)) continue;
         if (orders.length >= cap) break;
-        orders.push({ side: 'sell', mint, token_amount: pos.token_amount, max_slippage_bps: 10_000 });
+        orders.push({ side: 'sell', mint, token_amount: pos.token_amount, max_slippage_bps: SELL_SLIPPAGE_BPS });
         if (!selling) probes.set(mint, true);
       }
 
@@ -477,14 +483,14 @@ export function createStrategy(p: Params = DEFAULT_PARAMS): Bot {
         const needCoins = myCoins.size < Math.ceil(p.targetCoins * pace);
         const needFills = myFills < Math.ceil(p.targetFills * pace);
         if (needCoins || needFills) {
-          const minRq = (p.probeSol * 10_000) / state.hello.caps.max_order_bps_of_real_reserve;
+          const minRq = (p.probeSol * BPS_DENOMINATOR) / state.hello.caps.max_order_bps_of_real_reserve;
           for (const mint of traded) {
             if (orders.length >= cap || probes.size >= p.maxProbes) break;
             if (held.has(mint) || probes.has(mint) || pendingByMint.has(mint) || state.positions.has(mint)) continue;
             if (needCoins && !needFills && myCoins.has(mint)) continue;
             const curve = state.curves.get(mint);
             if (curve === undefined || curve.complete) continue;
-            if (Number(curve.real_quote_reserves) / LAMPORTS < minRq * 1.5) continue;
+            if (Number(curve.real_quote_reserves) / LAMPORTS < minRq * PROBE_RESERVE_HEADROOM) continue;
             if (free < p.probeSol + 2 * tx) break;
             orders.push({
               side: 'buy',
